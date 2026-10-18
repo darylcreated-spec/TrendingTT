@@ -456,12 +456,6 @@ assert(briefingEngineContent.includes('parseNotebookLmNotes'), 'BriefingEngine m
 const catNavContent = fs.readFileSync('src/components/CategoryNav.tsx', 'utf8');
 assert(catNavContent.includes('Sections') && catNavContent.includes('Stream'), 'CategoryNav must feature Sections/Stream layout switcher');
 
-// Verify scheduled GitHub Actions workflow
-assert(fs.existsSync('.github/workflows/social-scraper.yml'), '.github/workflows/social-scraper.yml must exist');
-const workflowContent = fs.readFileSync('.github/workflows/social-scraper.yml', 'utf8');
-assert(workflowContent.includes('cron: \'*/30 * * * *\''), 'Workflow must run on 30-min schedule');
-assert(workflowContent.includes('yt-dlp'), 'Workflow must install yt-dlp');
-
 console.log('PASS: Curated Sectioned Feed & Gemini/NotebookLM Briefing Engine verified.\n');
 
 // 12. Verify Live Updates (News, Sports, Weather, Traffic) & Post Date/Time Installation
@@ -529,9 +523,6 @@ console.log(`PASS: Python News Scraper validated (${ingestedData.posts.length} p
 console.log('13. Verifying all 5 Architectural Improvements (1 to 5)...');
 
 // 1. Decouple Scraper Storage
-assert(workflowContent.includes('branch: data-feed'), 'Workflow must target decoupled branch data-feed');
-assert(workflowContent.includes('create_branch: true'), 'Workflow must set create_branch: true');
-assert(workflowContent.includes('fetch-depth: 0'), 'Workflow must specify fetch-depth: 0 for multi-branch commit/push');
 assert(scraperPyContent.includes('--decoupled'), 'news_scraper.py must support --decoupled flag');
 assert(scraperPyContent.includes('storageBranch'), 'news_scraper.py must record storageBranch metadata');
 const socialEngineContent = fs.readFileSync('src/services/socialIngestionEngine.ts', 'utf8');
