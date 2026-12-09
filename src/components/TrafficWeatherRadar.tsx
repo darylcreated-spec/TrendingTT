@@ -21,7 +21,8 @@ import {
   PhoneCall,
   ExternalLink,
   Wind,
-  Thermometer
+  Thermometer,
+  Activity
 } from 'lucide-react';
 import type { 
   HighwayId, 
@@ -37,7 +38,7 @@ import {
   INITIAL_MARITIME_SAILINGS 
 } from '../data/radarAndPollData';
 import { Storage } from '../services/storage';
-import { RadarService, type OpenMeteoWeather } from '../services/radarService';
+import { RadarService, type OpenMeteoWeather, type SeismicEvent } from '../services/radarService';
 import { formatPostTimeOnly } from '../utils/dateUtils';
 import { CarouselTabs, type CarouselTabItem } from './CarouselTabs';
 import { DataOriginBadge } from './DataOriginBadge';
@@ -105,6 +106,7 @@ export const TrafficWeatherRadar: React.FC<TrafficWeatherRadarProps> = ({
   const [ttmsAdvisory, setTtmsAdvisory] = useState(() => RadarService.refreshWeatherAdvisory(INITIAL_TTMS_ADVISORY));
   const [riverLevels, setRiverLevels] = useState(() => RadarService.refreshRiverLevels(INITIAL_RIVER_LEVELS));
   const [liveWeather, setLiveWeather] = useState<OpenMeteoWeather | null>(null);
+  const [seismicEvents, setSeismicEvents] = useState<SeismicEvent[]>([]);
   const [lastRadarSync, setLastRadarSync] = useState(() => formatPostTimeOnly(new Date().toISOString()));
   const [isRefreshingRadar, setIsRefreshingRadar] = useState(false);
 
@@ -112,10 +114,18 @@ export const TrafficWeatherRadar: React.FC<TrafficWeatherRadarProps> = ({
   const handleRefreshRadar = () => {
     setIsRefreshingRadar(true);
     RadarService.fetchOpenMeteoWeather().then(setLiveWeather).catch(() => {});
+    RadarService.fetchLiveAlerts().then((alerts) => {
+      if (alerts?.ttmsAdvisory) {
+        setTtmsAdvisory(alerts.ttmsAdvisory);
+      }
+      if (alerts?.seismicEvents) {
+        setSeismicEvents(alerts.seismicEvents);
+      }
+    }).catch(() => {});
     setTimeout(() => {
       const refreshed = RadarService.refreshAllRadarData(trafficSegments, ttmsAdvisory, riverLevels);
       setTrafficSegments(refreshed.trafficSegments);
-      setTtmsAdvisory(refreshed.ttmsAdvisory);
+      setTtmsAdvisory((curr) => (curr.dataOrigin === 'live' ? curr : refreshed.ttmsAdvisory));
       setRiverLevels(refreshed.riverLevels);
       setLastRadarSync(refreshed.timestamp);
       setIsRefreshingRadar(false);
@@ -129,6 +139,12 @@ export const TrafficWeatherRadar: React.FC<TrafficWeatherRadarProps> = ({
 
     RadarService.fetchOpenMeteoWeather().then((w) => {
       if (isMounted) setLiveWeather(w);
+    }).catch(() => {});
+
+    RadarService.fetchLiveAlerts().then((alerts) => {
+      if (!isMounted || !alerts) return;
+      if (alerts.ttmsAdvisory) setTtmsAdvisory(alerts.ttmsAdvisory);
+      if (alerts.seismicEvents) setSeismicEvents(alerts.seismicEvents);
     }).catch(() => {});
 
     const intervalId = setInterval(() => {
@@ -382,10 +398,11 @@ export const TrafficWeatherRadar: React.FC<TrafficWeatherRadarProps> = ({
                 <AlertTriangle className="w-5 h-5" />
               </span>
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[10px] font-black uppercase tracking-widest text-amber-400">
                     Official Advisory • {ttmsAdvisory.authority}
                   </span>
+                  <DataOriginBadge origin={ttmsAdvisory.dataOrigin} />
                   <span className="text-[10px] text-emerald-400 font-mono">
                     {ttmsAdvisory.issuedAt}
                   </span>
@@ -517,6 +534,53 @@ export const TrafficWeatherRadar: React.FC<TrafficWeatherRadarProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Live Seismic Activity (USGS / UWI Seismic Research Centre) */}
+        {seismicEvents.length > 0 && (
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2">
+                <Activity className="w-4 h-4 text-emerald-400" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                  Seismic Activity (USGS / UWI)
+                </h4>
+                <DataOriginBadge origin="live" />
+              </div>
+              <span className="text-[11px] text-slate-400 font-mono">
+                T&amp;T &amp; Eastern Caribbean
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {seismicEvents.slice(0, 3).map((ev) => (
+                <a
+                  key={ev.id}
+                  href={ev.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-emerald-700/60 transition-colors flex flex-col justify-between gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                      {ev.source}
+                    </span>
+                    {ev.magnitude !== undefined && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800/70 text-[10px] font-mono font-bold">
+                        M{ev.magnitude}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs font-semibold text-slate-200 line-clamp-2">
+                    {ev.title}
+                  </div>
+                  <div className="text-[10px] text-slate-400 font-mono flex items-center justify-between">
+                    <span>{formatPostTimeOnly(ev.time)}</span>
+                    {ev.depthKm !== undefined && <span>Depth: {ev.depthKm} km</span>}
+                  </div>
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
       )}
 

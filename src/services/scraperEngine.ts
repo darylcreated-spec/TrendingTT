@@ -98,14 +98,28 @@ export function classifyTrinbagoContent(title: string, summary: string): {
   return { category, isBreaking, tags };
 }
 
-// Public RSS and media endpoints for Trinidad & Tobago media
+// Verified public RSS endpoints for Trinidad & Tobago media (used for client fallback)
 const TT_FEEDS = [
   {
-    id: 'newsday',
-    name: 'T&T Newsday',
-    url: 'https://newsday.co.tt/feed/',
-    defaultCategory: 'politics' as const,
+    id: 'express',
+    name: 'Trinidad Express',
+    url: 'https://trinidadexpress.com/search/?f=rss&t=article&c=news&l=15&s=start_time&sd=desc',
+    defaultCategory: 'broadcast' as const,
     sourceType: 'newspaper' as const,
+  },
+  {
+    id: 'express',
+    name: 'Trinidad Express Sports',
+    url: 'https://trinidadexpress.com/search/?f=rss&t=article&c=sports&l=10&s=start_time&sd=desc',
+    defaultCategory: 'sports' as const,
+    sourceType: 'newspaper' as const,
+  },
+  {
+    id: 'cnc3',
+    name: 'CNC3 Television',
+    url: 'https://www.cnc3.co.tt/feed/',
+    defaultCategory: 'broadcast' as const,
+    sourceType: 'broadcast' as const,
   },
   {
     id: 'ttt',
@@ -115,11 +129,11 @@ const TT_FEEDS = [
     sourceType: 'broadcast' as const,
   },
   {
-    id: 'guardian',
-    name: 'Guardian Media TT',
-    url: 'https://www.guardian.co.tt/feed/',
+    id: 'tv6',
+    name: 'CCN TV6',
+    url: 'https://www.tv6tnt.com/search/?f=rss&t=article&c=news&l=15&s=start_time&sd=desc',
     defaultCategory: 'broadcast' as const,
-    sourceType: 'newspaper' as const,
+    sourceType: 'broadcast' as const,
   }
 ];
 
@@ -237,11 +251,41 @@ export async function fetchLiveTTFeeds(): Promise<ScrapeResult> {
   const result: ScrapeResult = {
     newPosts: [],
     errors: [],
-    sourcesChecked: ['TTT Live Online', 'CNC3 Television', 'CCN TV6', 'I.A.N Network', 'T&T Newsday', 'Trinidad Express', 'Guardian Media TT', 'Trinidad TikTok', 'Facebook TT Community', 'Instagram TT'],
+    sourcesChecked: ['TTT Live Online', 'CNC3 Television', 'CCN TV6', 'Trinidad Express', 'I.A.N Network', 'Trinidad Guardian', 'Trinidad TikTok', 'Facebook TT Community', 'Instagram TT'],
     timestamp: getCurrentASTTime(),
   };
 
-  // 1. Attempt live RSS fetch using CORS proxies
+  // 1. Primary path: Vercel Serverless Verified RSS Aggregator (/api/feed)
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const apiRes = await fetch(`/api/feed?_t=${Date.now()}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+
+    if (apiRes.ok) {
+      const apiData = await apiRes.json();
+      if (Array.isArray(apiData?.posts) && apiData.posts.length > 0) {
+        const healthKeys = apiData?.meta?.sourceHealth
+          ? Object.entries(apiData.meta.sourceHealth)
+              .filter(([, v]: [string, any]) => v?.ok)
+              .map(([k]) => k)
+          : [];
+        return {
+          newPosts: apiData.posts.map((p: Post) => ({ ...p, dataOrigin: 'live' as const })),
+          errors: [],
+          sourcesChecked: healthKeys.length > 0 ? healthKeys : result.sourcesChecked,
+          timestamp: getCurrentASTTime(),
+        };
+      }
+    }
+  } catch {
+    // Expected in local vite dev without serverless runtime; fall through to CORS proxy fallback
+  }
+
+  // 2. Fallback path: Attempt live RSS fetch via CORS proxy using verified T&T endpoints
   for (const feed of TT_FEEDS) {
     try {
       const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(feed.url)}&_t=${Date.now()}`;

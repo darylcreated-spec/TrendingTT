@@ -20,6 +20,35 @@ export interface OpenMeteoWeather {
   dataOrigin: 'live' | 'cached' | 'sample';
 }
 
+export interface SeismicEvent {
+  id: string;
+  source: 'USGS' | 'UWI Seismic';
+  title: string;
+  magnitude?: number;
+  depthKm?: number;
+  place: string;
+  time: string;
+  url: string;
+  dataOrigin: 'live';
+}
+
+export interface LiveAlertsResponse {
+  ttmsAdvisory: TTMSAdvisory | null;
+  recentAlerts: Array<{
+    id: string;
+    level: 'green' | 'yellow' | 'orange' | 'red';
+    title: string;
+    description: string;
+    link: string;
+    issuedAt: string;
+  }>;
+  seismicEvents: SeismicEvent[];
+  meta?: {
+    generatedAt?: string;
+    sourceHealth?: Record<string, { ok: boolean; count: number; error?: string }>;
+  };
+}
+
 function getWeatherConditionText(code: number): string {
   if (code === 0) return 'Clear Sky';
   if (code === 1 || code === 2) return 'Partly Cloudy';
@@ -151,6 +180,32 @@ export const RadarService = {
       };
     } catch {
       return defaultFallback;
+    }
+  },
+
+  /**
+   * Fetches official TTMS CAP weather advisories and USGS/UWI seismic bulletins from /api/alerts
+   */
+  async fetchLiveAlerts(): Promise<LiveAlertsResponse | null> {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(`/api/alerts?_t=${Date.now()}`, {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+
+      if (!res.ok) return null;
+      const json = await res.json();
+      return {
+        ttmsAdvisory: json.ttmsAdvisory || null,
+        recentAlerts: Array.isArray(json.recentAlerts) ? json.recentAlerts : [],
+        seismicEvents: Array.isArray(json.seismicEvents) ? json.seismicEvents : [],
+        meta: json.meta,
+      };
+    } catch {
+      return null;
     }
   }
 };
