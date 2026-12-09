@@ -1,4 +1,4 @@
-import { createStableId, decodeXmlEntities, stripHtml } from './feed';
+import { createStableId, decodeXmlEntities, stripHtml } from './feed.js';
 
 export type TTMSLevel = 'green' | 'yellow' | 'orange' | 'red';
 
@@ -156,12 +156,12 @@ export function parseUwiSeismicRss(xml: string): SeismicEventItem[] {
 
 async function fetchWithTimeout(url: string, accept: string): Promise<Response> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 6000);
+  const timeout = setTimeout(() => controller.abort(), 8500);
   try {
     return await fetch(url, {
       signal: controller.signal,
       headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; TrendingTT/2.0; +https://trendingtt.vercel.app)',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
         Accept: accept,
       },
     });
