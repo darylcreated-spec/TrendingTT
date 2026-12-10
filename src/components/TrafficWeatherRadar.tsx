@@ -22,11 +22,13 @@ import {
   ExternalLink,
   Wind,
   Thermometer,
-  Activity
+  Activity,
+  MapPin
 } from 'lucide-react';
 import type { 
   HighwayId, 
   TrafficSeverity, 
+  TrafficSegment,
   CommunityReport 
 } from '../types';
 import { 
@@ -38,7 +40,12 @@ import {
   INITIAL_MARITIME_SAILINGS 
 } from '../data/radarAndPollData';
 import { Storage } from '../services/storage';
-import { RadarService, type OpenMeteoWeather, type SeismicEvent } from '../services/radarService';
+import {
+  RadarService,
+  type OpenMeteoWeather,
+  type SeismicEvent,
+  type TrafficIncidentBulletin,
+} from '../services/radarService';
 import { formatPostTimeOnly } from '../utils/dateUtils';
 import { CarouselTabs, type CarouselTabItem } from './CarouselTabs';
 import { DataOriginBadge } from './DataOriginBadge';
@@ -53,7 +60,7 @@ type RadarTab = 'all' | 'traffic' | 'maritime' | 'weather' | 'wasa' | 'community
 
 const RADAR_TAB_ITEMS: CarouselTabItem<RadarTab>[] = [
   { id: 'all', label: 'All Radar Feeds' },
-  { id: 'traffic', label: `Highways & Traffic (${INITIAL_TRAFFIC_SEGMENTS.length})`, icon: <Car className="w-3.5 h-3.5" /> },
+  { id: 'traffic', label: 'Highways & Live Traffic', icon: <Car className="w-3.5 h-3.5" /> },
   { id: 'maritime', label: `Sea Bridge & Water Taxi (${INITIAL_MARITIME_SAILINGS.length})`, icon: <Ship className="w-3.5 h-3.5 text-cyan-400" /> },
   { id: 'weather', label: 'TTMS & River Flooding', icon: <CloudRain className="w-3.5 h-3.5" /> },
   { id: 'wasa', label: `WASA Water Notices (${INITIAL_WASA_NOTICES.length})`, icon: <Droplet className="w-3.5 h-3.5" /> },
@@ -68,6 +75,26 @@ const HIGHWAY_FILTER_ITEMS: CarouselTabItem<'all' | HighwayId>[] = [
   { id: 'shh', label: 'Solomon Hochoy (SHH)' },
   { id: 'lady-young', label: 'Lady Young' },
   { id: 'south-trunk', label: 'South Trunk / Mosquito Creek' }
+];
+
+interface WazeCorridorPreset {
+  id: string;
+  label: string;
+  highwayId?: HighwayId;
+  lat: number;
+  lon: number;
+  zoom: number;
+}
+
+const WAZE_CORRIDORS: WazeCorridorPreset[] = [
+  { id: 'all-trinidad', label: 'All Trinidad', lat: 10.48, lon: -61.32, zoom: 10 },
+  { id: 'pos-lady-young', label: 'Port of Spain / Lady Young', highwayId: 'lady-young', lat: 10.6603, lon: -61.5086, zoom: 13 },
+  { id: 'crh', label: 'Churchill Roosevelt (CRH)', highwayId: 'crh', lat: 10.6350, lon: -61.4020, zoom: 13 },
+  { id: 'ubh', label: 'Uriah Butler / Grand Bazaar', highwayId: 'ubh', lat: 10.6180, lon: -61.4300, zoom: 13 },
+  { id: 'pbr', label: 'Priority Bus Route (PBR)', highwayId: 'pbr', lat: 10.6460, lon: -61.4250, zoom: 13 },
+  { id: 'shh', label: 'Solomon Hochoy / San Fernando', highwayId: 'shh', lat: 10.2800, lon: -61.4550, zoom: 13 },
+  { id: 'south-trunk', label: 'South Trunk / Mosquito Creek', highwayId: 'south-trunk', lat: 10.2380, lon: -61.5050, zoom: 13 },
+  { id: 'tobago', label: 'Tobago / Scarborough', lat: 11.1823, lon: -60.7353, zoom: 13 },
 ];
 
 
@@ -101,14 +128,24 @@ export const TrafficWeatherRadar: React.FC<TrafficWeatherRadarProps> = ({
     }
   }
 
-  // Dynamic live traffic, weather, and river levels state initialized with fresh telemetry
+  // Dynamic live traffic, weather, and river levels state
   const [trafficSegments, setTrafficSegments] = useState(() => RadarService.refreshTrafficSegments(INITIAL_TRAFFIC_SEGMENTS));
+  const [liveTrafficSegments, setLiveTrafficSegments] = useState<TrafficSegment[]>([]);
+  const [trafficIncidents, setTrafficIncidents] = useState<TrafficIncidentBulletin[]>([]);
   const [ttmsAdvisory, setTtmsAdvisory] = useState(() => RadarService.refreshWeatherAdvisory(INITIAL_TTMS_ADVISORY));
   const [riverLevels, setRiverLevels] = useState(() => RadarService.refreshRiverLevels(INITIAL_RIVER_LEVELS));
   const [liveWeather, setLiveWeather] = useState<OpenMeteoWeather | null>(null);
   const [seismicEvents, setSeismicEvents] = useState<SeismicEvent[]>([]);
   const [lastRadarSync, setLastRadarSync] = useState(() => formatPostTimeOnly(new Date().toISOString()));
   const [isRefreshingRadar, setIsRefreshingRadar] = useState(false);
+  const [wazePresetId, setWazePresetId] = useState<string>(() => {
+    if (initialRegion === 'Tobago') return 'tobago';
+    if (initialRegion === 'East') return 'crh';
+    if (initialRegion === 'Central') return 'ubh';
+    if (initialRegion === 'South') return 'shh';
+    if (initialRegion === 'North') return 'pos-lady-young';
+    return 'all-trinidad';
+  });
 
   // Manual & automatic Radar refresh
   const handleRefreshRadar = () => {
@@ -120,6 +157,12 @@ export const TrafficWeatherRadar: React.FC<TrafficWeatherRadarProps> = ({
       }
       if (alerts?.seismicEvents) {
         setSeismicEvents(alerts.seismicEvents);
+      }
+      if (alerts?.trafficIncidents) {
+        setTrafficIncidents(alerts.trafficIncidents);
+      }
+      if (alerts?.liveTrafficSegments && alerts.liveTrafficSegments.length > 0) {
+        setLiveTrafficSegments(alerts.liveTrafficSegments);
       }
     }).catch(() => {});
     setTimeout(() => {
@@ -145,6 +188,10 @@ export const TrafficWeatherRadar: React.FC<TrafficWeatherRadarProps> = ({
       if (!isMounted || !alerts) return;
       if (alerts.ttmsAdvisory) setTtmsAdvisory(alerts.ttmsAdvisory);
       if (alerts.seismicEvents) setSeismicEvents(alerts.seismicEvents);
+      if (alerts.trafficIncidents) setTrafficIncidents(alerts.trafficIncidents);
+      if (alerts.liveTrafficSegments && alerts.liveTrafficSegments.length > 0) {
+        setLiveTrafficSegments(alerts.liveTrafficSegments);
+      }
     }).catch(() => {});
 
     const intervalId = setInterval(() => {
@@ -170,16 +217,35 @@ export const TrafficWeatherRadar: React.FC<TrafficWeatherRadarProps> = ({
   const [newCategory, setNewCategory] = useState<'traffic' | 'flood' | 'hazard' | 'police' | 'water'>('traffic');
   const [newSummary, setNewSummary] = useState('');
 
-  // Traffic segments filtering
-  const filteredTraffic = useMemo(() => {
-    if (selectedHighway === 'all') return trafficSegments;
-    return trafficSegments.filter(t => t.highwayId === selectedHighway);
-  }, [selectedHighway, trafficSegments]);
+  // Live TomTom highway segments filtering (only renders genuine live telemetry)
+  const filteredLiveTraffic = useMemo(() => {
+    if (selectedHighway === 'all') return liveTrafficSegments;
+    return liveTrafficSegments.filter((t) => t.highwayId === selectedHighway);
+  }, [selectedHighway, liveTrafficSegments]);
 
-  // Aggregate stats
+  const activeWazeCorridor = useMemo(() => {
+    const exact = WAZE_CORRIDORS.find((c) => c.id === wazePresetId);
+    if (exact) return exact;
+    if (selectedHighway !== 'all') {
+      return WAZE_CORRIDORS.find((c) => c.highwayId === selectedHighway) || WAZE_CORRIDORS[0];
+    }
+    return WAZE_CORRIDORS[0];
+  }, [wazePresetId, selectedHighway]);
+
+  const handleSelectHighwayCorridor = (hw: 'all' | HighwayId) => {
+    setSelectedHighway(hw);
+    if (hw === 'all') {
+      setWazePresetId('all-trinidad');
+    } else {
+      const matched = WAZE_CORRIDORS.find((c) => c.highwayId === hw);
+      if (matched) setWazePresetId(matched.id);
+    }
+  };
+
+  // Aggregate live stats
   const trafficIssuesCount = useMemo(() => {
-    return trafficSegments.filter(s => ['heavy', 'gridlock', 'flood'].includes(s.severity)).length;
-  }, [trafficSegments]);
+    return liveTrafficSegments.filter((s) => ['heavy', 'gridlock', 'flood'].includes(s.severity)).length;
+  }, [liveTrafficSegments]);
 
   const handleToggleConfirmReport = (reportId: string) => {
     const { confirmed, allConfirmed } = Storage.toggleConfirmReport(reportId);
@@ -294,20 +360,22 @@ export const TrafficWeatherRadar: React.FC<TrafficWeatherRadarProps> = ({
               {ttmsAdvisory.level} Level
             </div>
             <div className="text-[11px] text-slate-400 truncate mt-0.5">
-              Adverse Weather Warning
+              {ttmsAdvisory.headline || ttmsAdvisory.type}
             </div>
           </div>
 
           <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800/80">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
-              <span>Highway Delays</span>
+              <span>Live Traffic Flow</span>
               <Car className="w-3.5 h-3.5 text-red-400" />
             </div>
             <div className="text-base font-black text-white mt-1">
-              {trafficIssuesCount} Bottlenecks
+              {liveTrafficSegments.length > 0 ? `${trafficIssuesCount} Bottlenecks` : 'Waze Live Map'}
             </div>
             <div className="text-[11px] text-slate-400 truncate mt-0.5">
-              UBH Caroni & CRH Valsayn
+              {liveTrafficSegments.length > 0
+                ? 'Live corridor speed sensors'
+                : `${trafficIncidents.length} Verified Road Bulletins`}
             </div>
           </div>
 
@@ -584,17 +652,18 @@ export const TrafficWeatherRadar: React.FC<TrafficWeatherRadarProps> = ({
       </div>
       )}
 
-      {/* SECTION 2: HIGHWAYS & TRAFFIC RADAR */}
+      {/* SECTION 2: HIGHWAYS & LIVE WAZE TRAFFIC RADAR */}
       {(activeTab === 'all' || activeTab === 'traffic') && (
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Car className="w-4 h-4 text-red-500" />
-                <span>Major Trinidad Highway Arteries</span>
+                <span>Live Trinidad &amp; Tobago Highway Traffic</span>
+                <DataOriginBadge origin="live" />
               </h3>
               <p className="text-xs text-slate-400">
-                Live velocity, bottlenecks and lane advisories for UBH, CRH, PBR, and SHH
+                Real-time Waze congestion map &amp; driver incidents across CRH, UBH, PBR, SHH, and Port of Spain
               </p>
             </div>
 
@@ -603,69 +672,178 @@ export const TrafficWeatherRadar: React.FC<TrafficWeatherRadarProps> = ({
               <CarouselTabs<'all' | HighwayId>
                 items={HIGHWAY_FILTER_ITEMS}
                 activeId={selectedHighway}
-                onSelect={setSelectedHighway}
+                onSelect={handleSelectHighwayCorridor}
                 ariaLabel="Highway Corridors"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {filteredTraffic.map(item => (
-              <div 
-                key={item.id} 
-                className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between hover:border-slate-700 transition-colors shadow-sm"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        {item.highwayName}
-                      </span>
-                      <h4 className="text-sm font-bold text-white mt-0.5">
-                        {item.segmentName}
-                      </h4>
-                    </div>
-                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                      <DataOriginBadge origin={item.dataOrigin} />
-                      {getSeverityBadge(item.severity)}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 text-xs text-slate-400 mt-2 font-mono">
-                    <span className="bg-slate-950 px-2 py-0.5 rounded border border-slate-850">
-                      {item.direction}
-                    </span>
-                    <span>•</span>
-                    <span className="text-slate-300 font-semibold">{item.statusText}</span>
-                  </div>
-
-                  {item.advisoryNote && (
-                    <div className="mt-2.5 p-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300">
-                      <span className="font-semibold text-amber-400">Notice: </span>
-                      {item.advisoryNote}
-                    </div>
-                  )}
-                </div>
-
-                <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-1 font-mono">
-                      <Clock className="w-3.5 h-3.5 text-slate-400" />
-                      <span className={item.delayMinutes > 15 ? 'text-red-400 font-bold' : 'text-slate-300'}>
-                        {item.delayMinutes > 0 ? `+${item.delayMinutes}m delay` : 'No delay'}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1 font-mono text-slate-400">
-                      <Gauge className="w-3.5 h-3.5" />
-                      <span>{item.averageSpeedKmh} km/h</span>
-                    </div>
-                  </div>
-                  <span className="text-[11px] text-slate-500 font-mono">
-                    {item.lastUpdated}
-                  </span>
-                </div>
+          {/* Interactive Waze Live Map + Quick Corridor Presets */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-lg">
+            <div className="px-4 py-3 bg-slate-950/90 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span className="text-xs font-bold text-slate-100">
+                  Interactive Waze Live Map — {activeWazeCorridor.label}
+                </span>
+                <DataOriginBadge origin="live" />
               </div>
-            ))}
+              <a
+                href={`https://www.waze.com/live-map/directions?to=ll.${activeWazeCorridor.lat}%2C${activeWazeCorridor.lon}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-400 hover:text-cyan-300 transition-colors"
+              >
+                <span>Open in Waze</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+
+            {/* 1-Tap Corridor Jump Presets */}
+            <div className="px-4 py-2.5 bg-slate-950/50 border-b border-slate-800/80 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {WAZE_CORRIDORS.map((preset) => {
+                const isSelected = activeWazeCorridor.id === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setWazePresetId(preset.id);
+                      if (preset.highwayId) {
+                        setSelectedHighway(preset.highwayId);
+                      } else if (preset.id === 'all-trinidad') {
+                        setSelectedHighway('all');
+                      }
+                    }}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-all border ${
+                      isSelected
+                        ? 'bg-red-600 text-white border-red-400 shadow-sm'
+                        : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-600'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Live Waze Embedded Map */}
+            <div className="relative w-full h-[360px] sm:h-[420px] bg-slate-950">
+              <iframe
+                title={`Waze Live Traffic Map - ${activeWazeCorridor.label}`}
+                src={`https://embed.waze.com/iframe?zoom=${activeWazeCorridor.zoom}&lat=${activeWazeCorridor.lat}&lon=${activeWazeCorridor.lon}&ct=livemap`}
+                className="w-full h-full border-0"
+                allowFullScreen
+                loading="lazy"
+              />
+            </div>
+          </div>
+
+          {/* Live Corridor Speed Sensors (Rendered ONLY when real-time TomTom flow telemetry is present) */}
+          {filteredLiveTraffic.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {filteredLiveTraffic.map((item) => (
+                <div 
+                  key={item.id} 
+                  className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between hover:border-slate-700 transition-colors shadow-sm"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          {item.highwayName}
+                        </span>
+                        <h4 className="text-sm font-bold text-white mt-0.5">
+                          {item.segmentName}
+                        </h4>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                        <DataOriginBadge origin={item.dataOrigin} />
+                        {getSeverityBadge(item.severity)}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-xs text-slate-400 mt-2 font-mono">
+                      <span className="bg-slate-950 px-2 py-0.5 rounded border border-slate-850">
+                        {item.direction}
+                      </span>
+                      <span>•</span>
+                      <span className="text-slate-300 font-semibold">{item.statusText}</span>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-1 font-mono">
+                        <Clock className="w-3.5 h-3.5 text-slate-400" />
+                        <span className={item.delayMinutes > 15 ? 'text-red-400 font-bold' : 'text-slate-300'}>
+                          {item.delayMinutes > 0 ? `+${item.delayMinutes}m delay` : 'No delay'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 font-mono text-slate-400">
+                        <Gauge className="w-3.5 h-3.5" />
+                        <span>{item.averageSpeedKmh} km/h</span>
+                      </div>
+                    </div>
+                    <span className="text-[11px] text-slate-500 font-mono">
+                      {item.lastUpdated}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Live Verified Road & Traffic Incident Bulletins from T&T Newsrooms */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                  Live Verified Road, Traffic &amp; Transit Bulletins
+                </h4>
+                <DataOriginBadge origin="live" />
+              </div>
+              <span className="text-[11px] text-slate-400 font-mono">
+                {trafficIncidents.length > 0 ? `${trafficIncidents.length} active reports` : 'No major newsroom road alerts'}
+              </span>
+            </div>
+
+            {trafficIncidents.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {trafficIncidents.map((inc) => (
+                  <a
+                    key={inc.id}
+                    href={inc.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-amber-700/60 transition-colors flex flex-col justify-between gap-2"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider">
+                      <span className="text-amber-400">{inc.sourceName}</span>
+                      {inc.highwayMatch && (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800">
+                          {inc.highwayMatch}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs font-semibold text-slate-100 line-clamp-2">
+                      {inc.title}
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
+                      <span>{formatPostTimeOnly(inc.publishedAt)}</span>
+                      <span className="inline-flex items-center gap-1 text-cyan-400">
+                        Read <ExternalLink className="w-3 h-3" />
+                      </span>
+                    </div>
+                  </a>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">
+                Inspect live driver congestion, accidents, and police alerts directly on the Waze Live Map above, or tap &quot;Report Condition&quot; to share an on-the-ground corridor update with commuters.
+              </p>
+            )}
           </div>
         </div>
       )}

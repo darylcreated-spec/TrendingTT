@@ -6,6 +6,10 @@ export interface ScrapeResult {
   errors: string[];
   sourcesChecked: string[];
   timestamp: string;
+  meta?: {
+    generatedAt?: string;
+    sourceHealth?: Record<string, { ok: boolean; count: number; error?: string }>;
+  };
 }
 
 // Sports detection keywords covering national and regional disciplines, competitions, and venues
@@ -278,6 +282,7 @@ export async function fetchLiveTTFeeds(): Promise<ScrapeResult> {
           errors: [],
           sourcesChecked: healthKeys.length > 0 ? healthKeys : result.sourcesChecked,
           timestamp: getCurrentASTTime(),
+          meta: apiData.meta,
         };
       }
     }

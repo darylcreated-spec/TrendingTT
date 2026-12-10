@@ -1,4 +1,4 @@
-const CACHE_NAME = 'trending-tt-cache-v3';
+const CACHE_NAME = 'trending-tt-cache-v4';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -43,6 +43,9 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
   const url = new URL(event.request.url);
+  // Always hit live network directly for serverless API endpoints
+  if (url.pathname.startsWith('/api/')) return;
+
   const isDataFeed = url.pathname.includes('/data/') || url.pathname.endsWith('.json');
   const isStaticAsset = Boolean(url.pathname.match(/\.(js|css|png|svg|jpg|jpeg|webp|woff2?)$/));
 

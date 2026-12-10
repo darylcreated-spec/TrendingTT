@@ -474,8 +474,12 @@ export default async function handler(req: any, res?: any) {
     }
   });
 
-  // Supplement with verified T&T Google News index whenever direct RSS yields < 20 posts
-  if (collected.length < 20) {
+  // Always supplement missing major T&T outlets (Express, CNC3, TV6, TTT, Guardian) from verified Google News index
+  const representedOutlets = new Set(collected.map((p) => p.sourceId));
+  const majorOutlets: Array<NormalizedFeedPost['sourceId']> = ['express', 'cnc3', 'tv6', 'ttt', 'guardian'];
+  const missingMajorOutlets = majorOutlets.filter((id) => !representedOutlets.has(id));
+
+  if (missingMajorOutlets.length > 0 || collected.length < 20) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 6500);
     try {
@@ -530,7 +534,7 @@ export default async function handler(req: any, res?: any) {
     posts: capped,
   };
 
-  const cacheHeader = 'public, s-maxage=600, stale-while-revalidate=1800';
+  const cacheHeader = 'public, s-maxage=180, stale-while-revalidate=300';
   if (res && typeof res.status === 'function') {
     if (typeof res.setHeader === 'function') {
       res.setHeader('Cache-Control', cacheHeader);

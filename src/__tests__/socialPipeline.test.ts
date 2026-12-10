@@ -7,6 +7,7 @@ import {
 } from '../../api/social';
 import { parseGoogleNewsTtItems } from '../../api/feed';
 import { validateGroundedBriefings } from '../../api/briefing';
+import { filterTrafficIncidents } from '../../api/alerts';
 
 describe('Zero-Hallucination Social & Feed Pipelines', () => {
   it('parses YouTube Atom feed with exact views, likes, thumbnail, and zero fake counts', () => {
@@ -186,5 +187,36 @@ describe('Zero-Hallucination Social & Feed Pipelines', () => {
     expect(verified[0].primarySources).toEqual([
       { name: 'CNC3 Television', url: 'https://www.cnc3.co.tt/wasa-update' },
     ]);
+  });
+
+  it('filters verified road and highway traffic bulletins while rejecting unrelated news', () => {
+    const samplePosts = [
+      {
+        id: 'p1',
+        title: 'Major accident blocks southbound lane on Uriah Butler Highway near Grand Bazaar',
+        sourceName: 'CNC3 Television',
+        originalUrl: 'https://www.cnc3.co.tt/ubh-accident',
+        publishedAt: '2026-12-10T16:00:00Z',
+      },
+      {
+        id: 'p2',
+        title: 'Cabinet hosts annual energy policy symposium in Port of Spain',
+        sourceName: 'Trinidad Express',
+        originalUrl: 'https://trinidadexpress.com/cabinet-symposium',
+        publishedAt: '2026-12-10T15:00:00Z',
+      },
+      {
+        id: 'p3',
+        title: 'MOWT announces weekend paving and Priority Bus Route diversion near Curepe',
+        sourceName: 'TTT Live Online',
+        originalUrl: 'https://www.ttt.live/mowt-pbr',
+        publishedAt: '2026-12-10T14:00:00Z',
+      },
+    ];
+
+    const incidents = filterTrafficIncidents(samplePosts);
+    expect(incidents).toHaveLength(2);
+    expect(incidents.map((i) => i.id)).toEqual(['p1', 'p3']);
+    expect(incidents[0].dataOrigin).toBe('live');
   });
 });

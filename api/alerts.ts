@@ -1,4 +1,59 @@
-import { createStableId, decodeXmlEntities, stripHtml } from './feed.js';
+import {
+  createStableId,
+  decodeXmlEntities,
+  GOOGLE_NEWS_TT_URL,
+  parseGoogleNewsTtItems,
+  stripHtml,
+} from './feed.js';
+
+export interface TrafficIncidentBulletin {
+  id: string;
+  title: string;
+  sourceName: string;
+  url: string;
+  publishedAt: string;
+  highwayMatch?: string;
+  dataOrigin: 'live';
+}
+
+const TRAFFIC_INCIDENT_KEYWORDS = [
+  'traffic', 'highway', 'accident', 'crash', 'collision', 'overturned', 'gridlock',
+  'uriah butler', 'churchill roosevelt', 'solomon hochoy', 'priority bus route',
+  'lady young', 'south trunk', 'mosquito creek', 'landslip', 'landslide', 'paving',
+  'road closure', 'roadworks', 'mowt', 'ministry of works', 'water taxi', 'seabridge',
+  'sea bridge', 'galleons passage', 'buccoo reef', 'apt james', 'flash flood', 'flooding',
+];
+
+export function filterTrafficIncidents(
+  posts: Array<{ id: string; title: string; sourceName: string; originalUrl: string; publishedAt: string }>
+): TrafficIncidentBulletin[] {
+  if (!Array.isArray(posts)) return [];
+  const results: TrafficIncidentBulletin[] = [];
+  const seen = new Set<string>();
+
+  for (const post of posts) {
+    if (!post?.title || !post?.originalUrl) continue;
+    const lower = post.title.toLowerCase();
+    const matchedKw = TRAFFIC_INCIDENT_KEYWORDS.find((kw) => lower.includes(kw));
+    if (!matchedKw) continue;
+
+    const norm = lower.trim();
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+
+    results.push({
+      id: post.id,
+      title: post.title,
+      sourceName: post.sourceName,
+      url: post.originalUrl,
+      publishedAt: post.publishedAt,
+      highwayMatch: matchedKw,
+      dataOrigin: 'live',
+    });
+  }
+
+  return results.slice(0, 6);
+}
 
 export type TTMSLevel = 'green' | 'yellow' | 'orange' | 'red';
 
@@ -170,6 +225,69 @@ async function fetchWithTimeout(url: string, accept: string): Promise<Response> 
   }
 }
 
+const TOMTOM_CHECKPOINTS = [
+  { id: 'crh-valsayn', highwayId: 'crh', highwayName: 'Churchill Roosevelt Highway', segmentName: 'Valsayn to Curepe Interchange', direction: 'Eastbound', lat: 10.6355, lon: -61.4045 },
+  { id: 'crh-barataria', highwayId: 'crh', highwayName: 'Churchill Roosevelt Highway', segmentName: 'Barataria to Don Miguel Flyover', direction: 'Westbound', lat: 10.6422, lon: -61.4648 },
+  { id: 'ubh-caroni', highwayId: 'ubh', highwayName: 'Uriah Butler Highway', segmentName: 'Grand Bazaar to Caroni Flyover', direction: 'Southbound', lat: 10.6185, lon: -61.4295 },
+  { id: 'ubh-chaguanas', highwayId: 'ubh', highwayName: 'Uriah Butler Highway', segmentName: 'Munroe Road to Chaguanas Flyover', direction: 'Northbound', lat: 10.5280, lon: -61.4070 },
+  { id: 'shh-claxton', highwayId: 'shh', highwayName: 'Solomon Hochoy Highway', segmentName: 'Chase Village to Claxton Bay Overpass', direction: 'Southbound', lat: 10.3712, lon: -61.4480 },
+  { id: 'south-trunk', highwayId: 'south-trunk', highwayName: 'South Trunk Road', segmentName: 'Mosquito Creek / La Romaine Corridor', direction: 'Both Directions', lat: 10.2375, lon: -61.5050 },
+] as const;
+
+async function fetchTomTomCorridors(apiKey: string) {
+  const results = await Promise.allSettled(
+    TOMTOM_CHECKPOINTS.map(async (cp) => {
+      const url = `https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json?point=${cp.lat},${cp.lon}&unit=KMPH&key=${encodeURIComponent(apiKey)}`;
+      const res = await fetchWithTimeout(url, 'application/json');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      const flow = json?.flowSegmentData;
+      if (!flow || typeof flow.currentSpeed !== 'number') {
+        throw new Error('Invalid TomTom payload');
+      }
+      const currentSpeed = Math.round(flow.currentSpeed);
+      const freeFlow = Math.max(1, Math.round(flow.freeFlowSpeed || currentSpeed));
+      const ratio = currentSpeed / freeFlow;
+      const currentTravel = Number(flow.currentTravelTime) || 0;
+      const freeTravel = Number(flow.freeFlowTravelTime) || 0;
+      const delayMinutes = Math.max(0, Math.round((currentTravel - freeTravel) / 60));
+
+      const severity =
+        flow.roadClosure
+          ? 'roadwork'
+          : ratio < 0.35
+          ? 'gridlock'
+          : ratio < 0.6
+          ? 'heavy'
+          : ratio < 0.85
+          ? 'moderate'
+          : 'smooth';
+
+      const statusText = flow.roadClosure
+        ? 'Road closure reported along corridor'
+        : `${currentSpeed} km/h live flow (typical ${freeFlow} km/h)`;
+
+      return {
+        id: cp.id,
+        highwayId: cp.highwayId,
+        highwayName: cp.highwayName,
+        segmentName: cp.segmentName,
+        direction: cp.direction,
+        severity,
+        statusText,
+        delayMinutes,
+        averageSpeedKmh: currentSpeed,
+        lastUpdated: formatAstDateString(new Date().toISOString()),
+        dataOrigin: 'live' as const,
+      };
+    })
+  );
+
+  return results
+    .filter((r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled')
+    .map((r) => r.value);
+}
+
 export default async function handler(req: any, res?: any) {
   const method = req.method || (req instanceof Request ? req.method : 'GET');
   if (method !== 'GET') {
@@ -183,10 +301,11 @@ export default async function handler(req: any, res?: any) {
     });
   }
 
-  const [ttmsSettled, usgsSettled, uwiSettled] = await Promise.allSettled([
+  const [ttmsSettled, usgsSettled, uwiSettled, gnTrafficSettled] = await Promise.allSettled([
     fetchWithTimeout(TTMS_RSS_URL, 'application/rss+xml, application/xml, text/xml'),
     fetchWithTimeout(USGS_GEOJSON_URL, 'application/json'),
     fetchWithTimeout(UWI_SEISMIC_RSS_URL, 'application/rss+xml, application/xml, text/xml'),
+    fetchWithTimeout(GOOGLE_NEWS_TT_URL, 'application/rss+xml, application/xml, text/xml'),
   ]);
 
   const sourceHealth: Record<string, { ok: boolean; count: number; error?: string }> = {};
@@ -275,6 +394,35 @@ export default async function handler(req: any, res?: any) {
 
   seismicEvents.sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
 
+  let trafficIncidents: TrafficIncidentBulletin[] = [];
+  if (gnTrafficSettled.status === 'fulfilled' && gnTrafficSettled.value.ok) {
+    try {
+      const gnXml = await gnTrafficSettled.value.text();
+      const gnPosts = parseGoogleNewsTtItems(gnXml);
+      trafficIncidents = filterTrafficIncidents(gnPosts);
+      sourceHealth.trafficNews = { ok: true, count: trafficIncidents.length };
+    } catch (err: any) {
+      sourceHealth.trafficNews = { ok: false, count: 0, error: err?.message || 'Parse error' };
+    }
+  } else {
+    sourceHealth.trafficNews = {
+      ok: false,
+      count: 0,
+      error: gnTrafficSettled.status === 'fulfilled' ? `HTTP ${gnTrafficSettled.value.status}` : 'Fetch failed',
+    };
+  }
+
+  let liveTrafficSegments: any[] = [];
+  const tomtomKey = process.env.TOMTOM_API_KEY;
+  if (tomtomKey) {
+    try {
+      liveTrafficSegments = await fetchTomTomCorridors(tomtomKey);
+      sourceHealth.tomtom = { ok: liveTrafficSegments.length > 0, count: liveTrafficSegments.length };
+    } catch (err: any) {
+      sourceHealth.tomtom = { ok: false, count: 0, error: err?.message || 'TomTom error' };
+    }
+  }
+
   const payload = {
     meta: {
       generator: 'Trending TT Official Hazard & Seismic Aggregator',
@@ -284,6 +432,8 @@ export default async function handler(req: any, res?: any) {
     ttmsAdvisory,
     recentAlerts,
     seismicEvents: seismicEvents.slice(0, 6),
+    trafficIncidents,
+    liveTrafficSegments,
   };
 
   const cacheHeader = 'public, s-maxage=300, stale-while-revalidate=900';

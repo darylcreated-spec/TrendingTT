@@ -32,6 +32,16 @@ export interface SeismicEvent {
   dataOrigin: 'live';
 }
 
+export interface TrafficIncidentBulletin {
+  id: string;
+  title: string;
+  sourceName: string;
+  url: string;
+  publishedAt: string;
+  highwayMatch?: string;
+  dataOrigin: 'live';
+}
+
 export interface LiveAlertsResponse {
   ttmsAdvisory: TTMSAdvisory | null;
   recentAlerts: Array<{
@@ -43,6 +53,8 @@ export interface LiveAlertsResponse {
     issuedAt: string;
   }>;
   seismicEvents: SeismicEvent[];
+  trafficIncidents?: TrafficIncidentBulletin[];
+  liveTrafficSegments?: TrafficSegment[];
   meta?: {
     generatedAt?: string;
     sourceHealth?: Record<string, { ok: boolean; count: number; error?: string }>;
@@ -182,6 +194,8 @@ export const RadarService = {
         ttmsAdvisory: json.ttmsAdvisory || null,
         recentAlerts: Array.isArray(json.recentAlerts) ? json.recentAlerts : [],
         seismicEvents: Array.isArray(json.seismicEvents) ? json.seismicEvents : [],
+        trafficIncidents: Array.isArray(json.trafficIncidents) ? json.trafficIncidents : [],
+        liveTrafficSegments: Array.isArray(json.liveTrafficSegments) ? json.liveTrafficSegments : [],
         meta: json.meta,
       };
     } catch {

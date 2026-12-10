@@ -82,18 +82,31 @@ const REGION_KEYWORDS: Record<Region, string[]> = {
   Tobago: ['tobago', 'scarborough', 'crown point', 'plymouth', 'roxborough', 'canaan', 'lowlands', 'castara'],
 };
 
+const MAX_CACHED_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function isFreshCacheItem(p: Post): boolean {
+  if (p.dataOrigin === 'sample') return false;
+  const ts = Date.parse(p.publishedAt);
+  if (!Number.isFinite(ts)) return false;
+  return Date.now() - ts <= MAX_CACHED_AGE_MS;
+}
+
 export const App: React.FC = () => {
-  // Navigation & View mode: Feed, Radar, Utilities, or Polls
+  // Navigation & View mode: Feed, Social, Radar, Utilities, or Polls
   const [activeView, setActiveView] = useState<ActiveView>('feed');
 
-  // Core Feed States: Only load verified/custom posts (never fictional sample articles)
+  // Core Feed States: Only load verified/custom posts within 7-day freshness window
   const [posts, setPosts] = useState<Post[]>(() => {
     const custom = Storage.getCustomPosts().filter((p) => p.dataOrigin !== 'sample');
-    const cached = Storage.getCachedFeed().filter((p) => p.dataOrigin !== 'sample');
+    const cached = Storage.getCachedFeed().filter(isFreshCacheItem);
     const initialList = mergePosts([], [...custom, ...cached]);
     Storage.saveCachedFeed(initialList);
     return initialList;
   });
+  const postsRef = useRef<Post[]>(posts);
+  useEffect(() => {
+    postsRef.current = posts;
+  }, [posts]);
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(() => posts.length === 0);
   const [pendingPosts, setPendingPosts] = useState<Post[]>([]);
   const isInitialMountRef = useRef<boolean>(true);
@@ -119,7 +132,14 @@ export const App: React.FC = () => {
       const saved = localStorage.getItem('trending_tt_selected_sources');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const upgradedV2 = localStorage.getItem('trending_tt_sources_v2');
+          if (!upgradedV2) {
+            localStorage.setItem('trending_tt_sources_v2', '1');
+            return Array.from(new Set([...parsed, 'youtube', 'mastodon'])) as SourceId[];
+          }
+          return parsed;
+        }
       }
     } catch {}
     return Object.keys(SOURCES) as SourceId[];
@@ -136,7 +156,7 @@ export const App: React.FC = () => {
   const [showBookmarksOnly, setShowBookmarksOnly] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(() => typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [lastSyncTime, setLastSyncTime] = useState<string>(() => new Date().toISOString());
-  const [filterClock] = useState<number>(() => Date.now());
+  const [filterClock, setFilterClock] = useState<number>(() => Date.now());
 
   // Reset stream window when filters change
   const filterKey = `${category}|${searchQuery}|${timeFilter}|${selectedSources.join(',')}|${selectedRegion}|${showBookmarksOnly}`;
@@ -290,6 +310,7 @@ export const App: React.FC = () => {
     if (!silent) {
       setIsRefreshing(true);
     }
+    setFilterClock(Date.now());
     try {
       const [liveRes, socialRes] = await Promise.allSettled([
         fetchLiveTTFeeds(),
@@ -300,27 +321,44 @@ export const App: React.FC = () => {
       let liveCount = 0;
       let socialCount = 0;
 
-      if (liveRes.status === 'fulfilled' && liveRes.value.newPosts.length > 0) {
+      if (liveRes.status === 'fulfilled') {
         const verifiedLive = liveRes.value.newPosts.filter((p) => p.dataOrigin !== 'sample');
-        freshPosts.push(...verifiedLive);
-        liveCount = verifiedLive.length;
-        setLastScrapedTime(liveRes.value.timestamp);
+        if (verifiedLive.length > 0) {
+          freshPosts.push(...verifiedLive);
+          liveCount = verifiedLive.length;
+          setLastScrapedTime(liveRes.value.timestamp);
+        }
+        if (liveRes.value.meta) {
+          setFeedMeta(liveRes.value.meta);
+        }
       }
 
       if (socialRes.status === 'fulfilled') {
-        const verifiedSocial = socialRes.value.posts.filter((p) => p.dataOrigin !== 'sample');
+        const verifiedSocial = socialRes.value.posts.filter((p) =>
+          p.dataOrigin === 'live' ? true : isFreshCacheItem(p)
+        );
         if (verifiedSocial.length > 0) {
           freshPosts.push(...verifiedSocial);
           socialCount = verifiedSocial.length;
         }
         if (socialRes.value.meta) {
-          setFeedMeta(socialRes.value.meta);
+          setFeedMeta((prev) => {
+            if (!prev) return socialRes.value.meta!;
+            return {
+              generatedAt: prev.generatedAt || socialRes.value.meta!.generatedAt,
+              sourceHealth: {
+                ...(socialRes.value.meta!.sourceHealth || {}),
+                ...(prev.sourceHealth || {}),
+              },
+            };
+          });
         }
       }
 
       if (freshPosts.length > 0) {
-        if (silent && !isInitialMountRef.current && posts.length > 0) {
-          const currentIds = new Set(posts.map((p) => p.id));
+        const currentPosts = postsRef.current;
+        if (silent && !isInitialMountRef.current && currentPosts.length > 0) {
+          const currentIds = new Set(currentPosts.map((p) => p.id));
           const brandNew = freshPosts.filter((p) => !currentIds.has(p.id));
           if (brandNew.length > 0) {
             setPendingPosts(brandNew);
@@ -328,13 +366,14 @@ export const App: React.FC = () => {
         } else {
           isInitialMountRef.current = false;
           setPosts((prev) => {
-            const merged = mergePosts(prev, freshPosts);
+            const cleanPrev = prev.filter((p) => p.dataOrigin === 'live' || isFreshCacheItem(p));
+            const merged = mergePosts(cleanPrev, freshPosts);
             Storage.saveCachedFeed(merged);
             return merged;
           });
           setPendingPosts([]);
           if (!silent) {
-            showToast(`Ingested ${liveCount + socialCount} updates from broadcast, yt-dlp & social feeds`);
+            showToast(`Ingested ${liveCount + socialCount} live updates from verified newsrooms & social feeds`);
           }
         }
       } else {
@@ -352,7 +391,7 @@ export const App: React.FC = () => {
         setIsRefreshing(false);
       }
     }
-  }, [posts, showToast]);
+  }, [showToast]);
 
   // Initialize PWA install events and auto-refresh timers
   useEffect(() => {
