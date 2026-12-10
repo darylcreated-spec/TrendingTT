@@ -1,5 +1,5 @@
 import React from 'react';
-import { Newspaper, Compass, Zap, BarChart3, Bookmark, PlusCircle } from 'lucide-react';
+import { Newspaper, Compass, Zap, BarChart3, Flame, PlusCircle } from 'lucide-react';
 import type { ActiveView } from '../types';
 
 interface MobileBottomNavProps {
@@ -17,7 +17,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   onSelectView,
   showBookmarks,
   onToggleBookmarks,
-  bookmarksCount,
   onOpenCreatePost,
 }) => {
   return (
@@ -42,6 +41,24 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         >
           <Newspaper className="w-5 h-5" />
           <span className="text-[10px] mt-0.5 tracking-tight font-medium">Feed</span>
+        </button>
+
+        {/* Social Pulse */}
+        <button
+          type="button"
+          aria-label="Social Media Pulse"
+          onClick={() => {
+            if (showBookmarks) onToggleBookmarks();
+            onSelectView('social');
+          }}
+          className={`flex flex-col items-center justify-center h-full min-h-[48px] min-w-[48px] transition-all active:scale-95 ${
+            activeView === 'social' && !showBookmarks
+              ? 'text-pink-400 font-bold'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Flame className="w-5 h-5 text-pink-400" />
+          <span className="text-[10px] mt-0.5 tracking-tight font-medium">Social</span>
         </button>
 
         {/* Traffic & Weather Radar */}
@@ -115,28 +132,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         >
           <BarChart3 className="w-5 h-5 text-purple-400" />
           <span className="text-[10px] mt-0.5 tracking-tight font-medium">Polls</span>
-        </button>
-
-        {/* Saved Bookmarks */}
-        <button
-          type="button"
-          aria-label={`Saved Bookmarks (${bookmarksCount} items)`}
-          onClick={onToggleBookmarks}
-          className={`flex flex-col items-center justify-center h-full min-h-[48px] min-w-[48px] transition-all relative active:scale-95 ${
-            showBookmarks
-              ? 'text-red-500 font-bold'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <div className="relative">
-            <Bookmark className={`w-5 h-5 ${showBookmarks ? 'fill-current' : ''}`} />
-            {bookmarksCount > 0 && (
-              <span className="absolute -top-1 -right-2 bg-red-600 text-white text-[9px] font-black rounded-full w-4 h-4 flex items-center justify-center border border-slate-950">
-                {bookmarksCount > 9 ? '9+' : bookmarksCount}
-              </span>
-            )}
-          </div>
-          <span className="text-[10px] mt-0.5 tracking-tight font-medium">Saved</span>
         </button>
       </div>
     </nav>

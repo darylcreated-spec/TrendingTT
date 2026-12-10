@@ -12,7 +12,8 @@ import {
   Newspaper,
   Zap,
   PlusCircle,
-  User
+  User,
+  Flame
 } from 'lucide-react';
 import { CarouselTabs } from './CarouselTabs';
 import type { ActiveView, UserProfile } from '../types';
@@ -189,6 +190,23 @@ export const Header: React.FC<HeaderProps> = ({
               <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-red-400' : ''}`} />
             </button>
             <button
+              onClick={onToggleBookmarks}
+              className={`p-2 rounded-lg border relative active:scale-95 transition-transform ${
+                showBookmarks
+                  ? 'bg-red-600 text-white border-red-500'
+                  : 'bg-slate-800 text-slate-200 border-slate-700'
+              }`}
+              title={`Saved Articles (${bookmarksCount})`}
+              aria-label={`Saved Articles (${bookmarksCount})`}
+            >
+              <Bookmark className={`w-4 h-4 ${showBookmarks ? 'fill-current' : ''}`} />
+              {bookmarksCount > 0 && (
+                <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[9px] font-black rounded-full w-4 h-4 flex items-center justify-center border border-slate-950">
+                  {bookmarksCount > 9 ? '9+' : bookmarksCount}
+                </span>
+              )}
+            </button>
+            <button
               onClick={onOpenSourcesFilter}
               className="p-2 rounded-lg bg-slate-800 text-slate-200 border border-slate-700"
               title="Filter Media Outlets"
@@ -308,10 +326,16 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Main Section Navigation Bar: News Feed, Traffic Radar, Trinbago Polls */}
       <div className="bg-slate-950 border-t border-slate-800/80 px-4 py-1.5">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
-          <div className="flex-1 max-w-xl min-w-0">
+          <div className="flex-1 max-w-3xl min-w-0">
             <CarouselTabs<ActiveView>
               items={[
                 { id: 'feed', label: 'National News Feed', icon: <Newspaper className="w-3.5 h-3.5" /> },
+                {
+                  id: 'social',
+                  label: 'Social Pulse',
+                  icon: <Flame className="w-3.5 h-3.5 text-pink-400" />,
+                  badge: <span className="text-[10px] bg-pink-950/80 text-pink-300 px-1 py-0.2 rounded border border-pink-800">Live</span>
+                },
                 { 
                   id: 'radar', 
                   label: 'Traffic & Weather Radar', 

@@ -51,11 +51,12 @@ export class BriefingEngine {
    * If Gemini API key is provided, calls Gemini directly; otherwise uses deterministic editorial synthesis.
    */
   public static async generateBriefings(posts: Post[]): Promise<IntelligenceBriefing[]> {
-    if (posts.length === 0) return [];
+    const verifiedPosts = (posts || []).filter((p) => p && p.dataOrigin !== 'sample');
+    if (verifiedPosts.length === 0) return [];
 
     // Attempt serverless Gemini briefing first (secure, server-side GEMINI_API_KEY)
     try {
-      const serverBriefings = await fetchServerBriefing(posts);
+      const serverBriefings = await fetchServerBriefing(verifiedPosts);
       if (serverBriefings && serverBriefings.length > 0) {
         return serverBriefings;
       }
@@ -63,11 +64,11 @@ export class BriefingEngine {
       // Fallback silently to editorial cluster synthesis
     }
 
-    // Fallback: Group posts into clusters and synthesize deterministically
-    const breakingCluster = posts.filter((p) => p.isBreaking || p.category === 'breaking' || p.trendingScore >= 95);
-    const sportsCluster = posts.filter((p) => p.category === 'sports' || p.tags.some((t) => /cricket|football|cpl|red force|soca warriors/i.test(t)));
-    const socialCluster = posts.filter((p) => p.category === 'social' || p.sourceType === 'social');
-    const nationalCluster = posts.filter((p) => !breakingCluster.includes(p) && !sportsCluster.includes(p) && !socialCluster.includes(p));
+    // Fallback: Group verified posts into clusters and synthesize strictly from supplied text
+    const breakingCluster = verifiedPosts.filter((p) => p.isBreaking || p.category === 'breaking' || p.trendingScore >= 95);
+    const sportsCluster = verifiedPosts.filter((p) => p.category === 'sports' || p.tags.some((t) => /cricket|football|cpl|red force|soca warriors/i.test(t)));
+    const socialCluster = verifiedPosts.filter((p) => p.category === 'social' || p.sourceType === 'social');
+    const nationalCluster = verifiedPosts.filter((p) => !breakingCluster.includes(p) && !sportsCluster.includes(p) && !socialCluster.includes(p));
 
     const briefings: IntelligenceBriefing[] = [];
 
@@ -127,18 +128,16 @@ export class BriefingEngine {
 
     const timestamp = getCurrentASTTime();
 
-    let title = `${topic}: Lead story from ${mainPost.sourceName}`;
-    let summary = mainPost.summary;
+    const sourceNames = Array.from(new Set(sources.map((s) => s.name))).join(', ');
+    let title = `${topic}: ${mainPost.title}`;
+    const summary = `${mainPost.summary} (Reported by ${sourceNames} as of ${timestamp}).`;
 
     if (category === 'sports') {
-      title = `Sports Wrap: ${mainPost.title}`;
-      summary = `Key athletic fixtures and team announcements reported by ${sources.map((s) => s.name).join(', ')}. ${mainPost.summary}`;
+      title = `Sports Brief: ${mainPost.title}`;
     } else if (category === 'breaking') {
-      title = `Urgent Bulletin: ${mainPost.title}`;
-      summary = `National security, traffic and utility emergency notices compiled from Trinidad newsrooms at ${timestamp}. ${mainPost.summary}`;
+      title = `Priority Alert: ${mainPost.title}`;
     } else if (category === 'social') {
-      title = `Viral TT Round-Up: ${mainPost.title}`;
-      summary = `Top community reactions and trending clips dominating #TriniTikTok, Facebook, and Instagram. ${mainPost.summary}`;
+      title = `Social Activity: ${mainPost.title}`;
     }
 
     // Craft ready-to-share social copy

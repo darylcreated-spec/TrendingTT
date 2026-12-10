@@ -334,9 +334,9 @@ export async function fetchLiveTTFeeds(): Promise<ScrapeResult> {
                 publishedAt: pubDate,
                 category: finalCategory,
                 tags: [...finalTags, feed.name, 'Trinidad & Tobago'],
-                trendingScore: classification.isBreaking ? 98 : Math.floor(Math.random() * 20) + 75,
-                upvotes: Math.floor(Math.random() * 80) + 40,
-                commentsCount: Math.floor(Math.random() * 25) + 5,
+                trendingScore: classification.isBreaking ? 96 : 80,
+                upvotes: 0,
+                commentsCount: 0,
                 isBreaking: classification.isBreaking,
                 dataOrigin: 'live',
                 media: {

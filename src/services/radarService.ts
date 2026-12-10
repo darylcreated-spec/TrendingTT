@@ -71,22 +71,11 @@ export const RadarService = {
   refreshTrafficSegments(previous: TrafficSegment[] = INITIAL_TRAFFIC_SEGMENTS): TrafficSegment[] {
     const reviewDate = formatPostDateOnly(new Date().toISOString());
 
-    return previous.map((seg) => {
-      // Natural jitter in delays and average speeds to simulate corridor reference variations
-      const delayJitter = Math.floor(Math.random() * 5) - 2; // -2 to +2 mins
-      const newDelay = Math.max(0, seg.delayMinutes + delayJitter);
-
-      const speedJitter = Math.floor(Math.random() * 8) - 4; // -4 to +4 kmh
-      const newSpeed = Math.min(100, Math.max(12, seg.averageSpeedKmh + speedJitter));
-
-      return {
-        ...seg,
-        delayMinutes: newDelay,
-        averageSpeedKmh: newSpeed,
-        lastUpdated: `Sample data — last reviewed ${reviewDate}`,
-        dataOrigin: 'sample' as const
-      };
-    });
+    return previous.map((seg) => ({
+      ...seg,
+      lastUpdated: seg.dataOrigin === 'live' ? seg.lastUpdated : `Reference baseline — ${reviewDate}`,
+      dataOrigin: seg.dataOrigin || ('sample' as const)
+    }));
   },
 
   /**
@@ -107,20 +96,11 @@ export const RadarService = {
   refreshRiverLevels(previous: RiverLevelStatus[] = INITIAL_RIVER_LEVELS): RiverLevelStatus[] {
     const reviewDate = formatPostDateOnly(new Date().toISOString());
 
-    return previous.map((riv) => {
-      const delta = Math.floor(Math.random() * 5) - 2;
-      const newPercentage = Math.min(95, Math.max(30, riv.percentage + delta));
-      const trend: 'rising' | 'steady' | 'falling' = 
-        delta > 0 ? 'rising' : delta < 0 ? 'falling' : 'steady';
-
-      return {
-        ...riv,
-        percentage: newPercentage,
-        trend,
-        updatedAt: `Sample data — last reviewed ${reviewDate}`,
-        dataOrigin: 'sample' as const
-      };
-    });
+    return previous.map((riv) => ({
+      ...riv,
+      updatedAt: riv.dataOrigin === 'live' ? riv.updatedAt : `Reference baseline — ${reviewDate}`,
+      dataOrigin: riv.dataOrigin || ('sample' as const)
+    }));
   },
 
   /**

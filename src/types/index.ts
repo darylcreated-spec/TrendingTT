@@ -8,7 +8,9 @@ export type SourceId =
   | 'ian'
   | 'tiktok' 
   | 'facebook' 
-  | 'instagram';
+  | 'instagram'
+  | 'youtube'
+  | 'mastodon';
 
 export type SourceType = 'broadcast' | 'newspaper' | 'social';
 
@@ -246,7 +248,45 @@ export interface NotificationSettings {
 }
 
 // Utility Provider Types (T&TEC, WASA, Amplia, Flow, Digicel, bmobile)
-export type ActiveView = 'feed' | 'radar' | 'utilities' | 'polls';
+export type ActiveView = 'feed' | 'social' | 'radar' | 'utilities' | 'polls';
+
+export type SocialPlatform = 'youtube' | 'mastodon';
+
+export type SocialTopic = 'soca-music' | 'food-culture' | 'broadcast' | 'sports' | 'community';
+
+export interface SocialActivityItem {
+  id: string;
+  platform: SocialPlatform;
+  topic: SocialTopic;
+  channelOrAuthor: string;
+  handle: string;
+  title: string;
+  text: string;
+  url: string;
+  publishedAt: string;
+  thumbnailUrl?: string;
+  engagement: {
+    views?: number;
+    likes: number;
+    shares?: number;
+    replies?: number;
+  };
+  hashtags: string[];
+  engagementVelocity: number;
+  dataOrigin: 'live';
+}
+
+export interface SocialPulseResponse {
+  meta: {
+    generatedAt: string;
+    totalItems: number;
+    verifiedPlatforms: SocialPlatform[];
+    sourceHealth: Record<string, { ok: boolean; count: number; error?: string }>;
+  };
+  items: SocialActivityItem[];
+  trendingTopics: Array<{ tag: string; count: number }>;
+  posts: Post[];
+}
 
 export type UtilityProviderId = 'ttec' | 'wasa' | 'amplia' | 'flow' | 'digicel' | 'bmobile';
 export type UtilityCategory = 'electricity' | 'water' | 'telecom' | 'cable_tv';

@@ -35,7 +35,7 @@ export interface IngestionResult {
   errors: string[];
   timestamp: string;
   isOfflineFallback: boolean;
-  storageSource?: 'decoupled-remote' | 'local-bundle' | 'offline-mock';
+  storageSource?: 'social-api' | 'decoupled-remote' | 'local-bundle' | 'offline-mock';
   meta?: {
     generatedAt?: string;
     sourceHealth?: Record<string, { ok: boolean; count: number; error?: string }>;
@@ -517,7 +517,7 @@ export function sanitizeIngestedPosts(rawPosts: any[]): Post[] {
       ...raw,
       category,
       tags,
-      dataOrigin: raw.dataOrigin || (raw.id?.startsWith('yt-dlp-') || raw.id?.startsWith('bridge-') ? 'live' : 'cached')
+      dataOrigin: raw.dataOrigin === 'live' ? 'live' : raw.dataOrigin === 'sample' ? 'sample' : 'cached'
     } as Post;
   });
 }
@@ -546,7 +546,43 @@ export class SocialIngestionEngine {
     const cacheBuster = `?_t=${Date.now()}`;
 
     let bestPayload: any = null;
-    let storageSource: 'local-bundle' | 'decoupled-remote' = 'local-bundle';
+    let storageSource: 'social-api' | 'local-bundle' | 'decoupled-remote' = 'local-bundle';
+
+    // 0. Try live verified Serverless Social Pipeline (/api/social) first
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(`/api/social${cacheBuster}`, {
+        cache: 'no-store',
+        signal: controller.signal
+      });
+      clearTimeout(timeout);
+
+      if (res.ok) {
+        const payload = await res.json();
+        if (Array.isArray(payload.posts) && payload.posts.length > 0) {
+          const sanitizedLiveSocial = sanitizeIngestedPosts(payload.posts).map((p) => ({
+            ...p,
+            dataOrigin: 'live' as const
+          }));
+          for (const post of sanitizedLiveSocial) {
+            sourceCounts[post.sourceId as SourceId] = (sourceCounts[post.sourceId as SourceId] || 0) + 1;
+          }
+          return {
+            posts: sanitizedLiveSocial,
+            totalIngested: sanitizedLiveSocial.length,
+            sourceCounts,
+            errors: [],
+            timestamp: payload.meta?.generatedAt || new Date().toISOString(),
+            isOfflineFallback: false,
+            storageSource: 'social-api',
+            meta: payload.meta
+          };
+        }
+      }
+    } catch {
+      // Expected in offline or plain vite dev without serverless runtime; fall through
+    }
 
     // 1. Try reading the local backend worker cache file (public/data/ingested-posts.json)
     try {
@@ -614,25 +650,15 @@ export class SocialIngestionEngine {
       };
     }
 
-    // 3. Fall back cleanly to authentic sample offline catalog without fabricating freshness
-    const fallbackPosts: Post[] = sanitizeIngestedPosts(
-      OFFLINE_SOCIAL_FALLBACK.map((post) => ({
-        ...post,
-        dataOrigin: 'sample'
-      }))
-    );
-
-    for (const post of fallbackPosts) {
-      sourceCounts[post.sourceId] = (sourceCounts[post.sourceId] || 0) + 1;
-    }
-
+    // 3. Offline / unreachable: return empty list instead of fabricating sample posts into the live feed
     return {
-      posts: fallbackPosts,
-      totalIngested: fallbackPosts.length,
+      posts: [],
+      totalIngested: 0,
       sourceCounts,
       errors,
-      timestamp: 'Sample catalog (April 2026)',
-      isOfflineFallback: true
+      timestamp: new Date().toISOString(),
+      isOfflineFallback: true,
+      storageSource: 'offline-mock'
     };
   }
 

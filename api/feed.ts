@@ -12,7 +12,7 @@ export interface NormalizedFeedPost {
   title: string;
   summary: string;
   content: string;
-  sourceId: 'express' | 'cnc3' | 'ttt' | 'tv6';
+  sourceId: 'express' | 'cnc3' | 'ttt' | 'tv6' | 'guardian';
   sourceName: string;
   sourceType: 'newspaper' | 'broadcast';
   author?: string;
@@ -306,8 +306,8 @@ export function parseRssItems(xml: string, source: FeedSourceConfig): Normalized
       category,
       tags: allTags,
       trendingScore: baseScore,
-      upvotes: Math.max(12, Math.round(baseScore * 1.2)),
-      commentsCount: Math.max(2, Math.round(baseScore * 0.15)),
+      upvotes: 0,
+      commentsCount: 0,
       isBreaking,
       dataOrigin: 'live',
       ...(imageUrl
@@ -319,6 +319,88 @@ export function parseRssItems(xml: string, source: FeedSourceConfig): Normalized
             },
           }
         : {}),
+    });
+  }
+
+  return posts;
+}
+
+export const GOOGLE_NEWS_TT_URL =
+  'https://news.google.com/rss/search?q=site:trinidadexpress.com+OR+site:cnc3.co.tt+OR+site:tv6tnt.com+OR+site:ttt.live+OR+site:guardian.co.tt&hl=en&gl=TT&ceid=TT:en';
+
+const VERIFIED_OUTLET_MAP: Array<{
+  domain: string;
+  sourceId: NormalizedFeedPost['sourceId'];
+  sourceName: string;
+  sourceType: 'newspaper' | 'broadcast';
+}> = [
+  { domain: 'trinidadexpress.com', sourceId: 'express', sourceName: 'Trinidad Express', sourceType: 'newspaper' },
+  { domain: 'cnc3.co.tt', sourceId: 'cnc3', sourceName: 'CNC3 Television', sourceType: 'broadcast' },
+  { domain: 'tv6tnt.com', sourceId: 'tv6', sourceName: 'CCN TV6', sourceType: 'broadcast' },
+  { domain: 'ttt.live', sourceId: 'ttt', sourceName: 'TTT Live Online', sourceType: 'broadcast' },
+  { domain: 'guardian.co.tt', sourceId: 'guardian', sourceName: 'Trinidad Guardian', sourceType: 'newspaper' },
+];
+
+export function parseGoogleNewsTtItems(xml: string): NormalizedFeedPost[] {
+  if (!xml) return [];
+  const posts: NormalizedFeedPost[] = [];
+  const itemMatches = xml.match(/<item\b[\s\S]*?<\/item>/gi) || [];
+
+  for (const itemBlock of itemMatches) {
+    const sourceTag = itemBlock.match(/<source\b[^>]*\burl=["']([^"']+)["'][^>]*>([\s\S]*?)<\/source>/i);
+    const sourceUrl = sourceTag?.[1] ? decodeXmlEntities(sourceTag[1]).toLowerCase() : '';
+    const rawSourceLabel = sourceTag?.[2] ? stripHtml(sourceTag[2]) : '';
+
+    const matchedOutlet = VERIFIED_OUTLET_MAP.find((o) => sourceUrl.includes(o.domain));
+    if (!matchedOutlet) continue;
+
+    const rawTitle = stripHtml(extractTagContent(itemBlock, 'title'));
+    const link = decodeXmlEntities(extractTagContent(itemBlock, 'link'));
+    if (!rawTitle || !link) continue;
+
+    // Strip trailing " - Source Name" suffix Google News appends to titles
+    let title = rawTitle;
+    if (rawSourceLabel && title.endsWith(` - ${rawSourceLabel}`)) {
+      title = title.slice(0, -(` - ${rawSourceLabel}`).length).trim();
+    } else {
+      const dashIdx = title.lastIndexOf(' - ');
+      if (dashIdx > 20 && title.slice(dashIdx + 3).toLowerCase().includes(matchedOutlet.sourceName.split(' ')[1]?.toLowerCase() || '')) {
+        title = title.slice(0, dashIdx).trim();
+      }
+    }
+
+    const rawPubDate = extractTagContent(itemBlock, 'pubDate');
+    const parsedTime = rawPubDate ? Date.parse(decodeXmlEntities(rawPubDate)) : NaN;
+    const publishedAt = Number.isFinite(parsedTime)
+      ? new Date(parsedTime).toISOString()
+      : new Date().toISOString();
+
+    const cleanedDesc = stripHtml(extractTagContent(itemBlock, 'description'));
+    const summary = cleanedDesc && cleanedDesc.toLowerCase() !== title.toLowerCase()
+      ? cleanedDesc.slice(0, 260)
+      : `Verified headline indexed from ${matchedOutlet.sourceName}.`;
+
+    const { category, isBreaking, tags } = classifyCategory(title, summary, link, 'broadcast', []);
+    const hoursOld = Math.max(0.1, (Date.now() - Date.parse(publishedAt)) / (1000 * 60 * 60));
+    const baseScore = isBreaking ? 96 : Math.max(55, Math.round(92 - Math.min(35, hoursOld * 1.4)));
+
+    posts.push({
+      id: createStableId(matchedOutlet.sourceId, title),
+      title,
+      summary,
+      content: summary,
+      sourceId: matchedOutlet.sourceId,
+      sourceName: matchedOutlet.sourceName,
+      sourceType: matchedOutlet.sourceType,
+      originalUrl: link,
+      publishedAt,
+      category,
+      tags: Array.from(new Set([...tags, matchedOutlet.sourceName])).slice(0, 5),
+      trendingScore: baseScore,
+      upvotes: 0,
+      commentsCount: 0,
+      isBreaking,
+      dataOrigin: 'live',
     });
   }
 
@@ -391,6 +473,35 @@ export default async function handler(req: any, res?: any) {
       };
     }
   });
+
+  // Supplement with verified T&T Google News index whenever direct RSS yields < 20 posts
+  if (collected.length < 20) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6500);
+    try {
+      const gnRes = await fetch(GOOGLE_NEWS_TT_URL, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+        },
+      });
+      clearTimeout(timeout);
+      if (gnRes.ok) {
+        const xml = await gnRes.text();
+        const gnPosts = parseGoogleNewsTtItems(xml);
+        sourceHealth['google-news-tt-verified'] = { ok: true, count: gnPosts.length };
+        if (gnPosts.length > 0) {
+          collected.push(...gnPosts);
+        }
+      } else {
+        sourceHealth['google-news-tt-verified'] = { ok: false, count: 0, error: `HTTP ${gnRes.status}` };
+      }
+    } catch (err: any) {
+      clearTimeout(timeout);
+      sourceHealth['google-news-tt-verified'] = { ok: false, count: 0, error: err?.message || 'Fetch error' };
+    }
+  }
 
   // Deduplicate by normalized link and title, preserving sports category if duplicate collides
   const seenUrls = new Set<string>();

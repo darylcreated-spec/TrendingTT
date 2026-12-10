@@ -8,6 +8,57 @@ interface IncomingPostItem {
   category?: string;
   publishedAt?: string;
   originalUrl?: string;
+  dataOrigin?: string;
+}
+
+export function validateGroundedBriefings(
+  briefings: IntelligenceBriefingResponse[],
+  suppliedPosts: IncomingPostItem[]
+): IntelligenceBriefingResponse[] {
+  if (!Array.isArray(briefings) || !Array.isArray(suppliedPosts) || suppliedPosts.length === 0) {
+    return [];
+  }
+
+  const validPostById = new Map<string, IncomingPostItem>();
+  const validUrls = new Set<string>();
+  for (const p of suppliedPosts) {
+    if (p.id) validPostById.set(p.id, p);
+    if (p.originalUrl) validUrls.add(p.originalUrl.trim().toLowerCase());
+  }
+
+  const verified: IntelligenceBriefingResponse[] = [];
+  for (const brief of briefings) {
+    if (!brief || !brief.title || !brief.executiveSummary) continue;
+
+    const groundedIds = Array.isArray(brief.sourcePostIds)
+      ? brief.sourcePostIds.filter((id) => validPostById.has(id))
+      : [];
+
+    const groundedSources = Array.isArray(brief.primarySources)
+      ? brief.primarySources.filter((s) => s?.url && validUrls.has(s.url.trim().toLowerCase()))
+      : [];
+
+    // Reconstruct primarySources from groundedIds if LLM reformatted URLs slightly, ONLY from supplied posts
+    const finalSources =
+      groundedSources.length > 0
+        ? groundedSources
+        : groundedIds
+            .map((id) => validPostById.get(id))
+            .filter((p): p is IncomingPostItem => Boolean(p && p.originalUrl))
+            .map((p) => ({ name: p.sourceName || 'Verified Source', url: p.originalUrl! }));
+
+    if (groundedIds.length === 0 && finalSources.length === 0) {
+      continue;
+    }
+
+    verified.push({
+      ...brief,
+      sourcePostIds: groundedIds,
+      primarySources: finalSources,
+    });
+  }
+
+  return verified;
 }
 
 interface IntelligenceBriefingResponse {
@@ -100,9 +151,10 @@ export default async function handler(req: any, res?: any) {
     }
   }
 
-  const posts: IncomingPostItem[] = Array.isArray(body?.posts) ? body.posts : [];
+  const rawPosts: IncomingPostItem[] = Array.isArray(body?.posts) ? body.posts : [];
+  const posts = rawPosts.filter((p) => p && p.dataOrigin !== 'sample');
   if (posts.length === 0) {
-    const errorBody = { error: 'Missing posts array in request body.' };
+    const errorBody = { error: 'No verified live posts available to summarize.' };
     if (res && typeof res.status === 'function') {
       return res.status(400).json(errorBody);
     }
@@ -130,7 +182,7 @@ export default async function handler(req: any, res?: any) {
 
   // Cap to 25 newest posts
   const cappedPosts = posts.slice(0, 25);
-  const modelName = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+  const preferredModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 
   try {
     const ai = new GoogleGenAI({ apiKey });
@@ -139,15 +191,11 @@ export default async function handler(req: any, res?: any) {
 Synthesize the supplied news posts into structured editorial briefings for Trinidad & Tobago readers.
 
 STRICT CONSTRAINTS:
-1. Language: Trinidadian English, crisp newsroom style (e.g., Port of Spain, Chaguanas, San Fernando, Tobago).
-2. NO EMOJIS: Do not use any AI emojis, robot symbols, or sparkles (NEVER use ✨, 🤖, 🦾, 🪄).
-3. FACTUAL CITATION: For every single claim, cite the specific source name provided (e.g., CNC3, TV6, Newsday, T&TEC, WASA).
-4. ZERO HALLUCINATION: Never invent or extrapolate facts not explicitly stated in the supplied post data.
-5. Create exactly 4 briefings covering:
-   - "Breaking News & Security Alerts" (category: "breaking")
-   - "Trinbago Sports Arena Round-Up" (category: "sports")
-   - "Trinbago Social Media Pulse" (category: "social")
-   - "National Affairs & Utilities Intelligence" (category: "national")
+1. Language: Trinidadian English, crisp newsroom style.
+2. NO EMOJIS: Never use sparkle, robot, or decorative AI emojis in output.
+3. FACTUAL CITATION: Every briefing MUST reference ONLY actual post IDs in "sourcePostIds" and ONLY exact URLs from SUPPLIED POSTS in "primarySources".
+4. ZERO HALLUCINATION: Never invent, extrapolate, or assume facts, statistics, locations, or events not explicitly stated in the supplied post data.
+5. ONLY generate briefings for categories that actually have matching stories in SUPPLIED POSTS below (up to 4 categories: "breaking", "sports", "social", "national"). OMIT any category that has no matching supplied posts.
 
 SUPPLIED POSTS (JSON):
 ${JSON.stringify(
@@ -155,7 +203,7 @@ ${JSON.stringify(
     id: p.id,
     title: p.title,
     summary: p.summary || '',
-    sourceName: p.sourceName || 'Unknown Source',
+    sourceName: p.sourceName || 'Verified Source',
     category: p.category || 'general',
     publishedAt: p.publishedAt,
     originalUrl: p.originalUrl || '',
@@ -164,37 +212,52 @@ ${JSON.stringify(
   2
 )}
 
-Respond ONLY with valid JSON (no markdown formatting, no code fences):
+Respond ONLY with valid JSON array (no markdown code fences):
 [
   {
     "id": "brief-breaking-...",
     "topic": "Breaking News & Security Alerts",
     "category": "breaking",
-    "title": "Headline",
-    "executiveSummary": "Summary text",
-    "keyTakeaways": ["Bullet 1", "Bullet 2"],
-    "primarySources": [{"name": "Source Name", "url": "URL"}],
+    "title": "Headline grounded strictly in supplied posts",
+    "executiveSummary": "Summary grounded strictly in supplied posts",
+    "keyTakeaways": ["Bullet grounded in supplied posts"],
+    "primarySources": [{"name": "Exact Source Name", "url": "Exact originalUrl from supplied post"}],
     "socialDrafts": {
       "whatsapp": "WhatsApp formatted text",
       "facebook": "Facebook formatted text",
       "xTwitter": "Twitter formatted text",
       "telegram": "Telegram formatted text"
     },
-    "sourcePostIds": ["id1", "id2"]
+    "sourcePostIds": ["exact_supplied_post_id"]
   }
 ]`;
 
-    const response = await ai.models.generateContent({
-      model: modelName,
-      contents: prompt,
-    });
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: preferredModel,
+        contents: prompt,
+        config: { temperature: 0.1 },
+      });
+    } catch (primaryErr) {
+      if (preferredModel !== 'gemini-2.5-flash') {
+        response = await ai.models.generateContent({
+          model: 'gemini-2.5-flash',
+          contents: prompt,
+          config: { temperature: 0.1 },
+        });
+      } else {
+        throw primaryErr;
+      }
+    }
 
     const responseText = response.text?.trim() || '';
     const cleanJson = responseText.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim();
     const parsed: IntelligenceBriefingResponse[] = JSON.parse(cleanJson);
+    const grounded = validateGroundedBriefings(parsed, cappedPosts);
 
     // Ensure generatedAt timestamp is attached
-    const enriched = parsed.map((item) => ({
+    const enriched = grounded.map((item) => ({
       ...item,
       id: item.id || `brief-${item.category}-${Date.now()}`,
       generatedAt: new Date().toISOString(),

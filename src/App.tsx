@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import type { Post, Category, SortOption, TimeFilterOption, SourceId, ActiveView, UserProfile, TriniReactionType } from './types';
-import { INITIAL_POSTS } from './data/mockPosts';
 import { SOURCES } from './data/sources';
 import { Storage } from './services/storage';
 import { fetchLiveTTFeeds, calculateTrendingVelocity, isSportsPost } from './services/scraperEngine';
@@ -49,6 +48,9 @@ const CreatePostModal = React.lazy(() =>
 const AuthModal = React.lazy(() =>
   import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
 );
+const SocialPulseDashboard = React.lazy(() =>
+  import('./components/SocialPulseDashboard').then((m) => ({ default: m.SocialPulseDashboard }))
+);
 
 import { FeedSkeletonLoader } from './components/FeedSkeletonLoader';
 import { formatPostTimeOnly, formatRelativeTime } from './utils/dateUtils';
@@ -84,18 +86,15 @@ export const App: React.FC = () => {
   // Navigation & View mode: Feed, Radar, Utilities, or Polls
   const [activeView, setActiveView] = useState<ActiveView>('feed');
 
-  // Core Feed States: Deduplicated and merged with mergePosts
+  // Core Feed States: Only load verified/custom posts (never fictional sample articles)
   const [posts, setPosts] = useState<Post[]>(() => {
-    const custom = Storage.getCustomPosts();
-    const cached = Storage.getCachedFeed();
-    const initialCandidates = [...custom, ...cached];
-    const initialList = mergePosts(
-      [],
-      initialCandidates.length > 0 ? initialCandidates : INITIAL_POSTS
-    );
+    const custom = Storage.getCustomPosts().filter((p) => p.dataOrigin !== 'sample');
+    const cached = Storage.getCachedFeed().filter((p) => p.dataOrigin !== 'sample');
+    const initialList = mergePosts([], [...custom, ...cached]);
     Storage.saveCachedFeed(initialList);
     return initialList;
   });
+  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(() => posts.length === 0);
   const [pendingPosts, setPendingPosts] = useState<Post[]>([]);
   const isInitialMountRef = useRef<boolean>(true);
   const [feedMeta, setFeedMeta] = useState<{
@@ -254,19 +253,21 @@ export const App: React.FC = () => {
     // Minimum swipe threshold and enforce horizontal bias (to not trigger during vertical scrolling)
     if (Math.abs(deltaX) > 75 && Math.abs(deltaX) > Math.abs(deltaY) * 1.75) {
       if (deltaX < 0) {
-        // Swipe left -> advance view: feed -> radar -> utilities -> polls
+        // Swipe left -> advance view: feed -> social -> radar -> utilities -> polls
         setActiveView((curr) => {
-          if (curr === 'feed') return 'radar';
+          if (curr === 'feed') return 'social';
+          if (curr === 'social') return 'radar';
           if (curr === 'radar') return 'utilities';
           if (curr === 'utilities') return 'polls';
           return curr;
         });
       } else {
-        // Swipe right -> previous view: polls -> utilities -> radar -> feed
+        // Swipe right -> previous view: polls -> utilities -> radar -> social -> feed
         setActiveView((curr) => {
           if (curr === 'polls') return 'utilities';
           if (curr === 'utilities') return 'radar';
-          if (curr === 'radar') return 'feed';
+          if (curr === 'radar') return 'social';
+          if (curr === 'social') return 'feed';
           return curr;
         });
       }
@@ -300,15 +301,17 @@ export const App: React.FC = () => {
       let socialCount = 0;
 
       if (liveRes.status === 'fulfilled' && liveRes.value.newPosts.length > 0) {
-        freshPosts.push(...liveRes.value.newPosts);
-        liveCount = liveRes.value.newPosts.length;
+        const verifiedLive = liveRes.value.newPosts.filter((p) => p.dataOrigin !== 'sample');
+        freshPosts.push(...verifiedLive);
+        liveCount = verifiedLive.length;
         setLastScrapedTime(liveRes.value.timestamp);
       }
 
       if (socialRes.status === 'fulfilled') {
-        if (socialRes.value.posts.length > 0) {
-          freshPosts.push(...socialRes.value.posts);
-          socialCount = socialRes.value.posts.length;
+        const verifiedSocial = socialRes.value.posts.filter((p) => p.dataOrigin !== 'sample');
+        if (verifiedSocial.length > 0) {
+          freshPosts.push(...verifiedSocial);
+          socialCount = verifiedSocial.length;
         }
         if (socialRes.value.meta) {
           setFeedMeta(socialRes.value.meta);
@@ -344,6 +347,7 @@ export const App: React.FC = () => {
         showToast('Ingestion refresh completed.');
       }
     } finally {
+      setIsInitialLoading(false);
       if (!silent) {
         setIsRefreshing(false);
       }
@@ -555,6 +559,11 @@ export const App: React.FC = () => {
   // Filter & Sort Logic
   const filteredPosts = useMemo(() => {
     return posts.filter((post) => {
+      // Never allow synthetic sample articles in live feeds
+      if (post.dataOrigin === 'sample') {
+        return false;
+      }
+
       // Bookmarks filter
       if (showBookmarksOnly && !bookmarkedIds.includes(post.id)) {
         return false;
@@ -744,6 +753,16 @@ export const App: React.FC = () => {
         onTouchEnd={handleTouchEnd} 
         className="max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-6 flex-1 w-full min-w-0 pb-24 md:pb-6"
       >
+        {/* SOCIAL PULSE VIEW: VERIFIED YOUTUBE & MASTODON T&T SOCIAL ACTIVITY */}
+        {activeView === 'social' && (
+          <React.Suspense fallback={<ViewLoadingFallback />}>
+            <SocialPulseDashboard
+              onShowToast={showToast}
+              onSharePost={setSharePost}
+            />
+          </React.Suspense>
+        )}
+
         {/* OPTION B VIEW: TRAFFIC & WEATHER RADAR */}
         {activeView === 'radar' && (
           <React.Suspense fallback={<ViewLoadingFallback />}>
@@ -858,26 +877,43 @@ export const App: React.FC = () => {
 
 
             {/* Posts Content: Curated Editorial Sections vs Stream Grid */}
-            {isRefreshing && posts.length === 0 ? (
+            {(isRefreshing || isInitialLoading) && posts.length === 0 ? (
               <FeedSkeletonLoader count={4} />
             ) : sortedPosts.length === 0 ? (
               <div className="text-center py-20 bg-slate-900/50 rounded-2xl border border-slate-800 p-8 my-8">
                 <Inbox className="w-12 h-12 mx-auto text-slate-600 mb-3" />
-                <h3 className="text-lg font-bold text-slate-200">No stories match your filter</h3>
+                <h3 className="text-lg font-bold text-slate-200">
+                  {posts.length === 0 ? 'Waiting for Verified Live Bulletins' : 'No stories match your filter'}
+                </h3>
                 <p className="text-xs text-slate-400 max-w-md mx-auto mt-1 mb-5">
-                  Try adjusting your category selection, search terms, or enable more media outlets.
+                  {posts.length === 0
+                    ? 'Trending TT only displays verified live and cached reports (zero synthetic sample stories). Tap below to fetch the latest bulletins.'
+                    : 'Try adjusting your category selection, search terms, or enable more media outlets.'}
                 </p>
-                <button
-                  onClick={() => {
-                    setCategory('all');
-                    setSearchQuery('');
-                    setShowBookmarksOnly(false);
-                    setSelectedSources(Object.keys(SOURCES) as SourceId[]);
-                  }}
-                  className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-bold"
-                >
-                  Show All Feeds
-                </button>
+                <div className="flex items-center justify-center gap-3">
+                  {posts.length === 0 && (
+                    <button
+                      onClick={() => handleTriggerScrape(false)}
+                      className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Retry Live Fetch</span>
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      setCategory('all');
+                      setSearchQuery('');
+                      setShowBookmarksOnly(false);
+                      setTimeFilter('all-time');
+                      setSelectedRegion('all');
+                      setSelectedSources(Object.keys(SOURCES) as SourceId[]);
+                    }}
+                    className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-bold border border-slate-700"
+                  >
+                    Show All Feeds
+                  </button>
+                </div>
               </div>
             ) : feedLayout === 'sections' && !showBookmarksOnly && !searchQuery && category === 'all' ? (
               <SectionedFeed
